@@ -6,6 +6,9 @@ const ADMIN_ID = String(process.env.ADMIN_TELEGRAM_ID || '').trim();
 const BOT_TOKEN = String(process.env.TELEGRAM_BOT_TOKEN || '').trim();
 const BOT_USERNAME = String(process.env.TELEGRAM_BOT_USERNAME || '').replace(/^@/, '').trim();
 
+// Normalize legacy 30 UC entries from old persistent storage (including spacing/case variants).
+function isRemoved30UC(value){ return /(^|\b)30\s*UC(\b|$)/i.test(String(value ?? '').replace(/\u00a0/g, ' ')); }
+
 const rewards = [
   {name:'FULL 6',icon:'🥷',type:'item',p:0.1},
   {name:'Пушка',icon:'🔫',type:'item',p:0.5},
@@ -88,10 +91,10 @@ async function getSettings(){
   if(!s) return structuredClone(DEFAULT_SETTINGS);
   // Add newly introduced rewards to existing settings without overwriting admin edits.
   if(!Array.isArray(s.rewards)) s.rewards=[];
-  s.rewards=s.rewards.filter(x=>x.name!=='30 UC');
+  s.rewards=s.rewards.filter(x=>!isRemoved30UC(x.name));
   for(const r of DEFAULT_SETTINGS.rewards){ if(!s.rewards.some(x=>x.name===r.name)) s.rewards.push({...r}); }
   if(!Array.isArray(s.catalog)) s.catalog=[];
-  s.catalog=s.catalog.filter(x=>x.name!=='30 UC');
+  s.catalog=s.catalog.filter(x=>!isRemoved30UC(x.name));
   for(const item of DEFAULT_SETTINGS.catalog){ if(!s.catalog.some(x=>x.name===item.name)) s.catalog.push({...item}); }
   if(Number(s.spinRulesVersion||0)<2){s.freeSpins=2;s.maxSpins=10;s.spinCost=100;s.spinRulesVersion=2;s.freeSpinsVersion=Number(s.freeSpinsVersion||0)+1;await settingsStore().setJSON('main',s);}
   if(typeof s.freeSpins!=='number')s.freeSpins=2;if(typeof s.maxSpins!=='number')s.maxSpins=10;if(typeof s.spinCost!=='number')s.spinCost=100;
@@ -139,8 +142,8 @@ function defaultState(user){
 async function getUser(user){
   const store=users();
   const value=(await store.get(String(user.id),{type:'json'})) || defaultState(user);
-  if(Array.isArray(value.inventory)) value.inventory=value.inventory.filter(x=>!String(x.name||x.prize||'').includes('30 UC'));
-  if(Array.isArray(value.history)) value.history=value.history.filter(x=>!String(x.name||x.prize||'').includes('30 UC'));
+  if(Array.isArray(value.inventory)) value.inventory=value.inventory.filter(x=>!isRemoved30UC(x.name||x.prize||''));
+  if(Array.isArray(value.history)) value.history=value.history.filter(x=>!isRemoved30UC(x.name||x.prize||''));
   return value;
 }
 async function putUser(state){await users().setJSON(String(state.telegramId),state);}
@@ -377,8 +380,8 @@ export default async function(req){
       if(settings.butterflyEnabled){if(!settings.catalog.some(x=>x.name==='Нож-бабочка'))settings.catalog.push({...DEFAULT_SETTINGS.catalog.find(x=>x.name==='Нож-бабочка')});if(!settings.rewards.some(x=>x.name==='Нож-бабочка'))settings.rewards.push({...DEFAULT_SETTINGS.rewards.find(x=>x.name==='Нож-бабочка')});}else{settings.catalog=settings.catalog.filter(x=>x.name!=='Нож-бабочка');settings.rewards=settings.rewards.filter(x=>x.name!=='Нож-бабочка');}
       if(body.referrerReward!==undefined) settings.referrerReward=Math.max(0,Math.floor(Number(body.referrerReward)));
       if(body.inviteeReward!==undefined) settings.inviteeReward=Math.max(0,Math.floor(Number(body.inviteeReward)));
-      if(Array.isArray(body.catalog)) for(const x of body.catalog){if(x.name==='30 UC'||x.name==='Нож-бабочка'&&!settings.butterflyEnabled)continue;const item=settings.catalog.find(y=>y.name===x.name);if(item){if(!Number.isFinite(Number(x.cost))||Number(x.cost)<0||!Number.isFinite(Number(x.stock))||Number(x.stock)<0)return fail('Цена и остаток должны быть неотрицательными числами');item.cost=Math.floor(Number(x.cost));item.stock=Math.floor(Number(x.stock));}}
-      if(Array.isArray(body.probabilities)){if(body.probabilities.some(x=>!Number.isFinite(Number(x.p))||Number(x.p)<0||Number(x.p)>100))return fail('Каждая вероятность должна быть от 0 до 100%.');for(const x of body.probabilities){if(x.name==='30 UC')continue;const r=settings.rewards.find(y=>y.name===x.name);if(r)r.p=Number(x.p);}}
+      if(Array.isArray(body.catalog)) for(const x of body.catalog){if(isRemoved30UC(x.name)||x.name==='Нож-бабочка'&&!settings.butterflyEnabled)continue;const item=settings.catalog.find(y=>y.name===x.name);if(item){if(!Number.isFinite(Number(x.cost))||Number(x.cost)<0||!Number.isFinite(Number(x.stock))||Number(x.stock)<0)return fail('Цена и остаток должны быть неотрицательными числами');item.cost=Math.floor(Number(x.cost));item.stock=Math.floor(Number(x.stock));}}
+      if(Array.isArray(body.probabilities)){if(body.probabilities.some(x=>!Number.isFinite(Number(x.p))||Number(x.p)<0||Number(x.p)>100))return fail('Каждая вероятность должна быть от 0 до 100%.');for(const x of body.probabilities){if(isRemoved30UC(x.name))continue;const r=settings.rewards.find(y=>y.name===x.name);if(r)r.p=Number(x.p);}}
       await settingsStore().setJSON('main',settings); return json({ok:true,settings});
     }
     if(action==='admin-users'){
@@ -411,7 +414,7 @@ export default async function(req){
     if(action==='admin-codes'){
       if(ADMIN_ID!==String(user.id)) return fail('Доступ запрещён',403);
       const arr=[];
-      for await(const page of codes().list({paginate:true})){for(const b of page.blobs){const c=await codes().get(b.key,{type:'json'});if(c&&c.prize!=='30 UC')arr.push(cleanCode(c))}}
+      for await(const page of codes().list({paginate:true})){for(const b of page.blobs){const c=await codes().get(b.key,{type:'json'});if(c&&!isRemoved30UC(c.prize))arr.push(cleanCode(c))}}
       return json({ok:true,codes:arr.sort((a,b)=>b.issuedAt-a.issuedAt)});
     }
 
