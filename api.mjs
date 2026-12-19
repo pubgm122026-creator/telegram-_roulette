@@ -9,8 +9,8 @@ const BOT_USERNAME = String(process.env.TELEGRAM_BOT_USERNAME || '').replace(/^@
 const rewards = [
   {name:'FULL 6',icon:'🥷',type:'item',p:0.1},
   {name:'Пушка',icon:'🔫',type:'item',p:0.5},
-  {name:'30 UC',icon:'🎮',type:'item',p:2},
   {name:'60 UC',icon:'💎',type:'item',p:0.5},
+  {name:'Нож-бабочка',icon:'🦋',type:'item',p:0.2},
   {name:'Шлем',icon:'🪖',type:'item',p:3},
   {name:'Броня',icon:'🦺',type:'item',p:2},
   {name:'Сумка',icon:'🎒',type:'item',p:3},
@@ -82,18 +82,24 @@ const users = () => makeStore('users');
 const codes = () => makeStore('codes');
 const stockStore = () => makeStore('stock');
 const settingsStore = () => makeStore('settings');
-const DEFAULT_SETTINGS = {referrerReward:70, inviteeReward:35, freeSpins:3,maxSpins:10,spinCost:100,catalog: Object.entries({'FULL 6':{cost:10000,icon:'🥷'},'Пушка':{cost:5000,icon:'🔫'},'30 UC':{cost:1800,icon:'🎮'},'60 UC':{cost:3500,icon:'💎'},'Шлем':{cost:1200,icon:'🪖'},'Броня':{cost:1500,icon:'🦺'},'Сумка':{cost:1000,icon:'🎒'}}).map(([name,v])=>({name,...v,stock:100})), rewards: rewards.map(r=>({name:r.name,icon:r.icon,p:r.p}))};
+const DEFAULT_SETTINGS = {referrerReward:70, inviteeReward:35, freeSpins:2,maxSpins:10,spinCost:100,butterflyEnabled:true,catalog: Object.entries({'FULL 6':{cost:10000,icon:'🥷'},'Пушка':{cost:5000,icon:'🔫'},'60 UC':{cost:3500,icon:'💎'},'Нож-бабочка':{cost:8000,icon:'🦋'},'Шлем':{cost:1200,icon:'🪖'},'Броня':{cost:1500,icon:'🦺'},'Сумка':{cost:1000,icon:'🎒'}}).map(([name,v])=>({name,...v,stock:100})), rewards: rewards.map(r=>({name:r.name,icon:r.icon,p:r.p}))};
 async function getSettings(){
   const s=await settingsStore().get('main',{type:'json'});
   if(!s) return structuredClone(DEFAULT_SETTINGS);
   // Add newly introduced rewards to existing settings without overwriting admin edits.
   if(!Array.isArray(s.rewards)) s.rewards=[];
-  for(const r of DEFAULT_SETTINGS.rewards){
-    if(!s.rewards.some(x=>x.name===r.name)) s.rewards.push({...r});
-  }
+  s.rewards=s.rewards.filter(x=>x.name!=='30 UC');
+  for(const r of DEFAULT_SETTINGS.rewards){ if(!s.rewards.some(x=>x.name===r.name)) s.rewards.push({...r}); }
+  if(!Array.isArray(s.catalog)) s.catalog=[];
+  s.catalog=s.catalog.filter(x=>x.name!=='30 UC');
+  for(const item of DEFAULT_SETTINGS.catalog){ if(!s.catalog.some(x=>x.name===item.name)) s.catalog.push({...item}); }
+  if(Number(s.spinRulesVersion||0)<2){s.freeSpins=2;s.maxSpins=10;s.spinCost=100;s.spinRulesVersion=2;s.freeSpinsVersion=Number(s.freeSpinsVersion||0)+1;await settingsStore().setJSON('main',s);}
+  if(typeof s.freeSpins!=='number')s.freeSpins=2;if(typeof s.maxSpins!=='number')s.maxSpins=10;if(typeof s.spinCost!=='number')s.spinCost=100;
+  if(typeof s.butterflyEnabled!=='boolean') s.butterflyEnabled=true;
+  if(!s.butterflyEnabled){s.catalog=s.catalog.filter(x=>x.name!=='Нож-бабочка');s.rewards=s.rewards.filter(x=>x.name!=='Нож-бабочка');}
   return s;
 }
-const exchangeCatalog = { 'FULL 6':{cost:10000,icon:'🥷'}, 'Пушка':{cost:5000,icon:'🔫'}, '30 UC':{cost:1800,icon:'🎮'}, '60 UC':{cost:3500,icon:'💎'}, 'Шлем':{cost:1200,icon:'🪖'}, 'Броня':{cost:1500,icon:'🦺'}, 'Сумка':{cost:1000,icon:'🎒'} };
+const exchangeCatalog = { 'FULL 6':{cost:10000,icon:'🥷'}, 'Пушка':{cost:5000,icon:'🔫'}, '60 UC':{cost:3500,icon:'💎'}, 'Нож-бабочка':{cost:8000,icon:'🦋'}, 'Шлем':{cost:1200,icon:'🪖'}, 'Броня':{cost:1500,icon:'🦺'}, 'Сумка':{cost:1000,icon:'🎒'} };
 async function getStock(name){ const st=stockStore(); let n=await st.get(name,{type:'json'}); if(n===null){n=100; await st.setJSON(name,n,{onlyIfNew:true});} return Number(n); }
 async function setStock(name,n){ await stockStore().setJSON(name,Math.max(0,n)); }
 
@@ -132,7 +138,10 @@ function defaultState(user){
 }
 async function getUser(user){
   const store=users();
-  return (await store.get(String(user.id),{type:'json'})) || defaultState(user);
+  const value=(await store.get(String(user.id),{type:'json'})) || defaultState(user);
+  if(Array.isArray(value.inventory)) value.inventory=value.inventory.filter(x=>!String(x.name||x.prize||'').includes('30 UC'));
+  if(Array.isArray(value.history)) value.history=value.history.filter(x=>!String(x.name||x.prize||'').includes('30 UC'));
+  return value;
 }
 async function putUser(state){await users().setJSON(String(state.telegramId),state);}
 function cleanCode(c){
@@ -217,7 +226,7 @@ export default async function(req){
     const body=authResult.body;
     const state=await getUser(user);
 
-    if(action==='state'){await processReferral(state, body.startParam);const settings=await getSettings();const today=new Date().toISOString().slice(0,10);if(state.spinDay!==today){state.spinDay=today;state.freeSpinsUsed=0;state.totalSpinsToday=0;}/* Bonus spins persist until used. */ if(Number(state.freeSpinsConfigVersion??-1)!==Number(settings.freeSpinsVersion??0)){state.freeSpinsUsed=0;state.freeSpinsConfigVersion=Number(settings.freeSpinsVersion??0);}state.bonusSpins=Math.max(0,Number(state.bonusSpins||0));state.freeSpinsLeft=Math.max(0,Number(settings.freeSpins)+state.bonusSpins-Number(state.freeSpinsUsed||0));state.maxSpins=Number(settings.maxSpins??10)+state.bonusSpins;await putUser(state);return json({ok:true,state:publicState(state),isAdmin:ADMIN_ID===String(user.id),botUsername:BOT_USERNAME,channelUrl:process.env.TELEGRAM_CHANNEL_URL||'',catalog:settings.catalog,rewards:settings.rewards,settings:{freeSpins:settings.freeSpins,maxSpins:settings.maxSpins,spinCost:settings.spinCost}});}
+    if(action==='state'){await processReferral(state, body.startParam);const settings=await getSettings();const today=new Date().toISOString().slice(0,10);if(state.spinDay!==today){state.spinDay=today;state.freeSpinsUsed=0;state.totalSpinsToday=0;}/* Bonus spins persist until used. */ if(Number(state.freeSpinsConfigVersion??-1)!==Number(settings.freeSpinsVersion??0)){state.freeSpinsUsed=0;state.freeSpinsConfigVersion=Number(settings.freeSpinsVersion??0);}state.bonusSpins=Math.max(0,Number(state.bonusSpins||0));state.freeSpinsLeft=Math.max(0,Number(settings.freeSpins)+state.bonusSpins-Number(state.freeSpinsUsed||0));state.maxSpins=Number(settings.maxSpins??10)+state.bonusSpins;await putUser(state);const recentDb=await readDb('recent-wins');return json({ok:true,state:publicState(state),recentWins:Object.values(recentDb).sort((a,b)=>b.at-a.at).slice(0,20).map(x=>({...x,telegramId:ADMIN_ID===String(user.id)?x.telegramId:undefined})),isAdmin:ADMIN_ID===String(user.id),botUsername:BOT_USERNAME,channelUrl:process.env.TELEGRAM_CHANNEL_URL||'',catalog:settings.catalog,rewards:settings.rewards,settings:{freeSpins:settings.freeSpins,maxSpins:settings.maxSpins,spinCost:settings.spinCost,butterflyEnabled:settings.butterflyEnabled}});}
 
 
     if(action==='daily-reward'){
@@ -263,6 +272,8 @@ export default async function(req){
     }
 
     if(action==='spin'){
+      return await withUserLock(user.id, async()=>{
+      const state=await getUser(user);
       const settings=await getSettings(); const now=Date.now();
       const dayKey=new Date(now).toISOString().slice(0,10);
       if(state.spinDay!==dayKey){state.spinDay=dayKey;state.freeSpinsUsed=0;state.totalSpinsToday=0;}
@@ -292,7 +303,9 @@ export default async function(req){
       state.freeSpinsLeft=Math.max(0,Number(settings.freeSpins)-Number(state.freeSpinsUsed||0))+Number(state.bonusSpins||0);
       state.maxSpins=dailyLimit+Number(state.bonusSpins||0);
       state.spins++;
-      const weighted=settings.rewards; const idx=pickIndex(weighted); const r=rewards.find(x=>x.name===weighted[idx]?.name)||rewards[rewards.length-1];
+      const activeRewards=rewards.filter(r=>r.name!=='Нож-бабочка'||settings.butterflyEnabled!==false);
+      const weighted=(settings.rewards||[]).filter(x=>activeRewards.some(r=>r.name===x.name));
+      const idx=pickIndex(weighted); const r=activeRewards.find(x=>x.name===weighted[idx]?.name)||activeRewards[activeRewards.length-1];
       let multiplier=1;
       const isUC = /\bUC\b/i.test(r.name);
       if(state.doubleNext && r.name!=='Двойная награда'){
@@ -310,7 +323,9 @@ export default async function(req){
       state.history.unshift({name:r.type==='coins'&&multiplier===2?`${r.name} ×2`:r.type==='item'&&r.name!=='Двойная награда'&&multiplier===2?`${r.name} ×2`:r.name,icon:r.icon,date:new Date().toLocaleString('ru-RU'),code:code?.code||''});
       state.wins+=r.type==='none'?0:1;
       await putUser(state);
+      if(r.type!=='none'){const recent=await readDb('recent-wins');const winId=crypto.randomUUID();recent[winId]={id:winId,telegramId:String(state.telegramId),username:state.username,name:r.name,icon:r.icon,at:now};const ordered=Object.entries(recent).sort((a,b)=>b[1].at-a[1].at).slice(0,50);await writeDb('recent-wins',Object.fromEntries(ordered));}
       return json({ok:true,state,reward:r,index:idx,multiplier,code});
+      });
     }
 
     if(action==='exchange'){
@@ -357,11 +372,13 @@ export default async function(req){
       const settings=await getSettings();
       const freeSpins=Number(body.freeSpins), maxSpins=Number(body.maxSpins??10), spinCost=Number(body.spinCost);
       if(!Number.isInteger(freeSpins)||freeSpins<0||freeSpins>20||!Number.isInteger(maxSpins)||maxSpins<freeSpins||maxSpins>100||!Number.isFinite(spinCost)||spinCost<0) return fail('Проверь общее количество прокруток, бесплатные попытки и цену');
-      if(Number(settings.freeSpins)!==freeSpins) settings.freeSpinsVersion=Number(settings.freeSpinsVersion||0)+1; settings.freeSpins=freeSpins; settings.maxSpins=maxSpins; settings.spinCost=Math.floor(spinCost);
+      if(Number(settings.freeSpins)!==freeSpins) settings.freeSpinsVersion=Number(settings.freeSpinsVersion||0)+1; settings.freeSpins=freeSpins; settings.maxSpins=maxSpins; settings.spinCost=Math.floor(spinCost); settings.spinRulesVersion=2;
+      settings.butterflyEnabled=body.butterflyEnabled!==false;
+      if(settings.butterflyEnabled){if(!settings.catalog.some(x=>x.name==='Нож-бабочка'))settings.catalog.push({...DEFAULT_SETTINGS.catalog.find(x=>x.name==='Нож-бабочка')});if(!settings.rewards.some(x=>x.name==='Нож-бабочка'))settings.rewards.push({...DEFAULT_SETTINGS.rewards.find(x=>x.name==='Нож-бабочка')});}else{settings.catalog=settings.catalog.filter(x=>x.name!=='Нож-бабочка');settings.rewards=settings.rewards.filter(x=>x.name!=='Нож-бабочка');}
       if(body.referrerReward!==undefined) settings.referrerReward=Math.max(0,Math.floor(Number(body.referrerReward)));
       if(body.inviteeReward!==undefined) settings.inviteeReward=Math.max(0,Math.floor(Number(body.inviteeReward)));
-      if(Array.isArray(body.catalog)) for(const x of body.catalog){const item=settings.catalog.find(y=>y.name===x.name);if(item){if(!Number.isFinite(Number(x.cost))||Number(x.cost)<0||!Number.isFinite(Number(x.stock))||Number(x.stock)<0)return fail('Цена и остаток должны быть неотрицательными числами');item.cost=Math.floor(Number(x.cost));item.stock=Math.floor(Number(x.stock));}}
-      if(Array.isArray(body.probabilities)){if(body.probabilities.some(x=>!Number.isFinite(Number(x.p))||Number(x.p)<0||Number(x.p)>100))return fail('Каждая вероятность должна быть от 0 до 100%.');for(const x of body.probabilities){const r=settings.rewards.find(y=>y.name===x.name);if(r)r.p=Number(x.p);}}
+      if(Array.isArray(body.catalog)) for(const x of body.catalog){if(x.name==='30 UC'||x.name==='Нож-бабочка'&&!settings.butterflyEnabled)continue;const item=settings.catalog.find(y=>y.name===x.name);if(item){if(!Number.isFinite(Number(x.cost))||Number(x.cost)<0||!Number.isFinite(Number(x.stock))||Number(x.stock)<0)return fail('Цена и остаток должны быть неотрицательными числами');item.cost=Math.floor(Number(x.cost));item.stock=Math.floor(Number(x.stock));}}
+      if(Array.isArray(body.probabilities)){if(body.probabilities.some(x=>!Number.isFinite(Number(x.p))||Number(x.p)<0||Number(x.p)>100))return fail('Каждая вероятность должна быть от 0 до 100%.');for(const x of body.probabilities){if(x.name==='30 UC')continue;const r=settings.rewards.find(y=>y.name===x.name);if(r)r.p=Number(x.p);}}
       await settingsStore().setJSON('main',settings); return json({ok:true,settings});
     }
     if(action==='admin-users'){
@@ -370,6 +387,7 @@ export default async function(req){
       const list=Object.values(db).map(x=>({telegramId:String(x.telegramId),username:String(x.username||'Без имени'),coins:Number(x.coins||0),earned:Number(x.earned||0),refs:Number(x.refs||0),refEarned:Number(x.refEarned||0)})).sort((a,b)=>b.coins-a.coins);
       return json({ok:true,users:list});
     }
+
     if(action==='admin-adjust-coins'){
       if(ADMIN_ID!==String(user.id)) return fail('Доступ запрещён',403);
       const targetId=String(body.telegramId||''); const delta=Number(body.delta);
@@ -393,7 +411,7 @@ export default async function(req){
     if(action==='admin-codes'){
       if(ADMIN_ID!==String(user.id)) return fail('Доступ запрещён',403);
       const arr=[];
-      for await(const page of codes().list({paginate:true})){for(const b of page.blobs){const c=await codes().get(b.key,{type:'json'});if(c)arr.push(cleanCode(c))}}
+      for await(const page of codes().list({paginate:true})){for(const b of page.blobs){const c=await codes().get(b.key,{type:'json'});if(c&&c.prize!=='30 UC')arr.push(cleanCode(c))}}
       return json({ok:true,codes:arr.sort((a,b)=>b.issuedAt-a.issuedAt)});
     }
 
