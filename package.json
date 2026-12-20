@@ -1,13 +1,15 @@
 {
-  "name": "elite-force-roulette-static-demo",
+  "name": "elite-force-roulette",
   "version": "1.0.0",
   "private": true,
-  "description": "ELITE FORCE ROULETTE browser-only test mode",
+  "description": "Elite Force Roulette Telegram Mini App",
+  "main": "server.js",
   "scripts": {
     "start": "node server.js",
     "check": "node --check server.js && node --check public/app.js"
   },
-  "engines": {
-    "node": ">=18"
+  "engines": { "node": ">=18" },
+  "dependencies": {
+    "express": "^4.21.2"
   }
 }
