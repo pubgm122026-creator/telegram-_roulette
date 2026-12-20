@@ -5,16 +5,8 @@ services:
     plan: free
     buildCommand: npm install
     startCommand: npm start
-    envVars:
-      - key: BOT_TOKEN
-        sync: false
-      - key: ADMIN_TELEGRAM_ID
-        sync: false
-      - key: BOT_USERNAME
-        sync: false
-      - key: CHANNEL_USERNAME
-        sync: false
-      - key: CHANNEL_URL
-        sync: false
-      - key: WEBAPP_URL
-        sync: false
+    healthCheckPath: /health
+    disk:
+      name: elite-force-data
+      mountPath: /var/data
+      sizeGB: 1
