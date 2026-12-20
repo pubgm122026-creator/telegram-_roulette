@@ -1,0 +1,12 @@
+services:
+  - type: web
+    name: elite-force-roulette
+    runtime: node
+    plan: free
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /health
+    disk:
+      name: elite-force-data
+      mountPath: /var/data
+      sizeGB: 1
