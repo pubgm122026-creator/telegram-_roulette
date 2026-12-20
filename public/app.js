@@ -1,8 +1,11 @@
 const tg=window.Telegram?.WebApp;
 if(tg){tg.ready();tg.expand();}
+const telegramUser=tg?.initDataUnsafe?.user||null;
+const localUserId=telegramUser?.id?String(telegramUser.id):'browser-guest';
+const localUserName=telegramUser?.first_name||'Тестовый игрок';
 const $=id=>document.getElementById(id);
 let state=null,busy=false,profile=null,spinTimer=null;
-const LOCAL_KEY='elite_force_roulette_local_demo_v1';
+const LOCAL_KEY=`elite_force_roulette_local_demo_v2_${localUserId}`;
 const defaults={
  prizes:[
   {id:'full6',name:'FULL 6',icon:'🦾',stock:10,exchangeCost:1200,weight:5},
@@ -15,7 +18,7 @@ const defaults={
   {id:'coins',name:'100 монет',icon:'🪙',stock:-1,exchangeCost:0,weight:25}
  ], tasks:[{id:'channel',title:'Подписаться на Telegram-канал',description:'Тестовое задание. В демо-режиме проверка подписки отключена.',reward:100,type:'channel',channelUrl:'',enabled:true}],
  settings:{dailyLimit:10,freeSpins:2,paidSpinCost:100,dailyGift:50},
- user:{id:'local-demo',firstName:'Тестовый игрок',username:'demo',coins:1000,spins:0,day:'',inventory:[],completedTasks:[],lastGift:null},wins:[]
+ user:{id:localUserId,firstName:localUserName,username:telegramUser?.username||'demo',coins:0,spins:0,day:'',inventory:[],completedTasks:[],lastGift:null},wins:[]
 };
 function dayKey(){return new Date().toLocaleDateString('en-CA');}
 function localLoad(){try{const x=JSON.parse(localStorage.getItem(LOCAL_KEY)||'null');if(x&&x.user&&Array.isArray(x.prizes))return x;}catch{}return structuredClone(defaults);}
@@ -47,8 +50,8 @@ function render(){
  $('spin').disabled=busy||left===0||(u.spins>=u.freeSpins&&u.coins<u.paidSpinCost);
  $('wins').innerHTML=state.wins.map(w=>`<div class="win"><b>${safe(w.icon)} ${safe(w.player)}</b>${safe(w.prizeName)}</div>`).join('')||'Пока нет выигрышей';
  $('catalog').innerHTML=state.prizes.map(p=>prizeCard(p)).join('');$('exchange').innerHTML=state.prizes.map(p=>prizeCard(p,true)).join('');
- $('tasks').innerHTML=state.tasks.map(t=>{const done=(u.completedTasks||[]).includes(t.id);return `<article class="task"><b>${safe(t.title)}</b><p>${safe(t.description)}</p><strong>+${Number(t.reward)||0} 🪙</strong><div class="task-actions">${(t.channelUrl||state.channelUrl)?`<a class="task-link" href="${safe(t.channelUrl||state.channelUrl)}" target="_blank" rel="noopener">Перейти на канал</a>`:'<span class="muted">Ссылка на канал пока не добавлена</span>'}<button data-task="${safe(t.id)}" ${done?'disabled':''}>${done?'Выполнено':'Проверить подписку и получить'}</button></div></article>`}).join('')||'Пока нет доступных заданий';
- $('task-note').textContent='Монеты начисляются только после успешной проверки задания.';$('admin').classList.toggle('hidden',!state.config.admin);
+ $('tasks').innerHTML=state.tasks.map(t=>{const done=(u.completedTasks||[]).includes(t.id);return `<article class="task"><b>${safe(t.title)}</b><p>${safe(t.description)}</p><strong>+${Number(t.reward)||0} 🪙</strong><div class="task-actions">${(t.channelUrl||state.channelUrl)?`<a class="task-link" href="${safe(t.channelUrl||state.channelUrl)}" target="_blank" rel="noopener">Перейти на канал</a>`:'<span class="muted">Ссылка на канал пока не добавлена</span>'}<button data-task="${safe(t.id)}" ${done?'disabled':''}>${done?'Выполнено':'Выполнить и получить'}</button></div></article>`}).join('')||'Пока нет доступных заданий';
+ $('task-note').textContent='Тестовый режим: нажатие на кнопку задания начисляет награду без проверки подписки.';$('admin').classList.toggle('hidden',!state.config.admin);
 }
 async function refresh(){state=await api('/api/me');render();}
 function makeTrack(){const pool=state?.prizes||[];if(!pool.length)return '<div class="prize">Нет призов</div>';return Array.from({length:100},(_,i)=>{const pr=pool[i%pool.length];return `<div class="prize" data-prize="${safe(pr.id)}"><span class="ico">${safe(pr.icon)}</span><b>${safe(pr.name)}</b></div>`}).join('');}
@@ -88,6 +91,6 @@ function renderCodes(items){return items.map(i=>`<article class="code-card"><b>$
 function renderUsers(items){return items.map(u=>`<article class="user-card"><b>${safe(u.firstName||'Игрок')} · ${safe(u.id)}</b><small>@${safe(u.username||'нет username')} · Баланс ${u.coins} 🪙 · Рефералов ${u.referrals}</small>${u.referralLink?`<input readonly value="${safe(u.referralLink)}"><button data-copy-user-link="${safe(u.id)}">Копировать реферальную ссылку</button>`:''}</article>`).join('')||'<p>Пользователи не найдены.</p>';}
 $('spin').onclick=spin;
 document.querySelectorAll('.nav button').forEach(b=>b.onclick=async()=>{document.querySelectorAll('.nav button').forEach(x=>x.classList.toggle('active',x===b));document.querySelectorAll('[id^="view-"]').forEach(x=>x.classList.add('hidden'));$('view-'+b.dataset.tab).classList.remove('hidden');if(b.dataset.tab==='profile')await loadProfile();});
-document.addEventListener('click',async e=>{const ex=e.target.closest('[data-exchange]');if(ex){try{const d=await api('/api/exchange/'+ex.dataset.exchange,{method:'POST',body:'{}'});toast(`Обмен выполнен. Код выдачи: ${d.item.code}`);await refresh();}catch(x){toast(x.message);}}const task=e.target.closest('[data-task]');if(task){try{const d=await api('/api/tasks/'+task.dataset.task+'/claim',{method:'POST',body:'{}'});toast(`Задание выполнено: +${d.reward} монет`);await refresh();}catch(x){toast(x.message);}}const codeAction=e.target.closest('[data-code-status]');if(codeAction){try{await api(`/api/admin/codes/${encodeURIComponent(codeAction.dataset.user)}/${encodeURIComponent(codeAction.dataset.item)}`,{method:'PATCH',body:JSON.stringify({status:codeAction.dataset.codeStatus})});toast(codeAction.dataset.codeStatus==='Выдано'?'Код отмечен как выданный':'Код аннулирован');await loadAdmin();}catch(x){toast(x.message);}}const copy=e.target.closest('[data-copy-user-link]');if(copy){const card=copy.closest('.user-card'),input=card?.querySelector('input');if(input){input.select();try{await navigator.clipboard.writeText(input.value);toast('Ссылка скопирована');}catch{toast(input.value);}}}});
+document.addEventListener('click',async e=>{const ex=e.target.closest('[data-exchange]');if(ex){try{const d=await api('/api/exchange/'+ex.dataset.exchange,{method:'POST',body:'{}'});toast(d.item.code?`Обмен выполнен. Код выдачи: ${d.item.code}`:'Обмен выполнен. Приз добавлен в инвентарь.');await refresh();}catch(x){toast(x.message);}}const task=e.target.closest('[data-task]');if(task){try{const d=await api('/api/tasks/'+task.dataset.task+'/claim',{method:'POST',body:'{}'});toast(`Задание выполнено: +${d.reward} монет`);await refresh();}catch(x){toast(x.message);}}const codeAction=e.target.closest('[data-code-status]');if(codeAction){try{await api(`/api/admin/codes/${encodeURIComponent(codeAction.dataset.user)}/${encodeURIComponent(codeAction.dataset.item)}`,{method:'PATCH',body:JSON.stringify({status:codeAction.dataset.codeStatus})});toast(codeAction.dataset.codeStatus==='Выдано'?'Код отмечен как выданный':'Код аннулирован');await loadAdmin();}catch(x){toast(x.message);}}const copy=e.target.closest('[data-copy-user-link]');if(copy){const card=copy.closest('.user-card'),input=card?.querySelector('input');if(input){input.select();try{await navigator.clipboard.writeText(input.value);toast('Ссылка скопирована');}catch{toast(input.value);}}}});
 async function init(){try{await refresh();$('track').innerHTML=makeTrack();}catch(e){toast(e.message);}}
 init().then(()=>toast('ТЕСТОВЫЙ РЕЖИМ: данные хранятся только в этом браузере'));
