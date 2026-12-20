@@ -2,8 +2,39 @@ const tg=window.Telegram?.WebApp;
 if(tg){tg.ready();tg.expand();}
 const $=id=>document.getElementById(id);
 let state=null,busy=false,profile=null,spinTimer=null;
-const headers=()=>({'Content-Type':'application/json','X-Telegram-Init-Data':tg?.initData||''});
-async function api(url,opt={}){const r=await fetch(url,{...opt,headers:{...headers(),...(opt.headers||{})}});const d=await r.json().catch(()=>({}));if(!r.ok)throw Error(d.error||`Ошибка ${r.status}`);return d;}
+const LOCAL_KEY='elite_force_roulette_local_demo_v1';
+const defaults={
+ prizes:[
+  {id:'full6',name:'FULL 6',icon:'🦾',stock:10,exchangeCost:1200,weight:5},
+  {id:'weapon',name:'Оружие',icon:'🎯',stock:20,exchangeCost:700,weight:10},
+  {id:'uc60',name:'60 UC',icon:'🪙',stock:30,exchangeCost:600,weight:12},
+  {id:'butterfly',name:'Бабочка',icon:'🗡️',stock:5,exchangeCost:2000,weight:3},
+  {id:'helmet',name:'Шлем',icon:'🪖',stock:30,exchangeCost:350,weight:15},
+  {id:'armor',name:'Броня',icon:'🛡️',stock:30,exchangeCost:350,weight:15},
+  {id:'backpack',name:'Рюкзак',icon:'🎒',stock:30,exchangeCost:300,weight:15},
+  {id:'coins',name:'100 монет',icon:'🪙',stock:-1,exchangeCost:0,weight:25}
+ ], tasks:[{id:'channel',title:'Подписаться на Telegram-канал',description:'Тестовое задание. В демо-режиме проверка подписки отключена.',reward:100,type:'channel',channelUrl:'',enabled:true}],
+ settings:{dailyLimit:10,freeSpins:2,paidSpinCost:100,dailyGift:50},
+ user:{id:'local-demo',firstName:'Тестовый игрок',username:'demo',coins:1000,spins:0,day:'',inventory:[],completedTasks:[],lastGift:null},wins:[]
+};
+function dayKey(){return new Date().toLocaleDateString('en-CA');}
+function localLoad(){try{const x=JSON.parse(localStorage.getItem(LOCAL_KEY)||'null');if(x&&x.user&&Array.isArray(x.prizes))return x;}catch{}return structuredClone(defaults);}
+let localDb=localLoad();
+function localSave(){try{localStorage.setItem(LOCAL_KEY,JSON.stringify(localDb));}catch{}}
+function resetDaily(){const d=dayKey();if(localDb.user.day!==d){localDb.user.day=d;localDb.user.spins=0;localSave();}}
+function issueItem(prize,source='spin') {const item={id:'item-'+Date.now()+'-'+Math.random().toString(36).slice(2,7),prizeId:prize.id,prizeName:prize.name,icon:prize.icon,createdAt:new Date().toISOString(),source,status:prize.id==='coins'?'Начислено':'Ожидает проверки'};if(prize.id!=='coins'){item.code='DEMO-'+Math.random().toString(36).slice(2,8).toUpperCase();item.expiresAt=Date.now()+86400000;}localDb.user.inventory.unshift(item);return item;}
+function weightedPrize(){const a=localDb.prizes.filter(p=>p.stock!==0),sum=a.reduce((n,p)=>n+Math.max(0,Number(p.weight)||0),0);if(!a.length)return null;let r=Math.random()*sum;for(const p of a){r-=Math.max(0,Number(p.weight)||0);if(r<=0)return p;}return a[a.length-1];}
+async function api(url,opt={}){resetDaily();const method=(opt.method||'GET').toUpperCase(),path=url.split('?')[0],body=opt.body?JSON.parse(opt.body):{};const u=localDb.user,s=localDb.settings;
+ if(path==='/api/me'){return {user:{id:u.id,firstName:u.firstName,username:u.username,coins:u.coins,spins:u.spins,dailyLimit:s.dailyLimit,freeSpins:s.freeSpins,paidSpinCost:s.paidSpinCost,lastGift:u.lastGift,completedTasks:u.completedTasks,dailyGift:s.dailyGift},prizes:localDb.prizes,wins:localDb.wins.slice(0,12),tasks:localDb.tasks,channelUrl:'',config:{channelReady:false,admin:false}};}
+ if(path==='/api/spin'&&method==='POST'){if(u.spins>=s.dailyLimit)throw Error('Дневной лимит прокруток исчерпан.');const cost=u.spins<s.freeSpins?0:s.paidSpinCost;if(u.coins<cost)throw Error('Недостаточно монет.');const p=weightedPrize();if(!p)throw Error('Нет доступных призов.');u.coins-=cost;u.spins++;if(p.stock>0)p.stock--;const item=issueItem(p);if(p.id==='coins')u.coins+=100;const w={id:item.id,userId:u.id,prizeId:p.id,prizeName:p.name,name:p.name,icon:p.icon,player:'Вы',createdAt:item.createdAt};localDb.wins.unshift(w);localDb.wins=localDb.wins.slice(0,30);localSave();return {win:{id:p.id,name:p.name,icon:p.icon,code:item.code||null},coins:u.coins,spins:u.spins,dailyLimit:s.dailyLimit,cost};}
+ if(path==='/api/profile'){return {user:{...u,inventory:u.inventory},referralLink:null,referrals:0};}
+ if(path==='/api/inventory'){return {inventory:u.inventory};}
+ if(path==='/api/daily-gift'&&method==='POST'){if(u.lastGift&&Date.now()-u.lastGift<86400000)throw Error('Подарок можно получить раз в 24 часа.');u.coins+=s.dailyGift;u.lastGift=Date.now();localSave();return {ok:true,coins:u.coins,reward:s.dailyGift};}
+ if(path.startsWith('/api/tasks/')&&path.endsWith('/claim')&&method==='POST'){const id=decodeURIComponent(path.split('/')[3]);const t=localDb.tasks.find(x=>x.id===id&&x.enabled);if(!t)throw Error('Задание не найдено');if(u.completedTasks.includes(id))throw Error('Задание уже выполнено');u.completedTasks.push(id);u.coins+=Number(t.reward)||0;localSave();return {ok:true,reward:t.reward,coins:u.coins};}
+ if(path.startsWith('/api/exchange/')&&method==='POST'){const id=decodeURIComponent(path.split('/').pop()),p=localDb.prizes.find(x=>x.id===id);if(!p)throw Error('Приз не найден');if(!p.exchangeCost)throw Error('Этот приз нельзя обменять');if(p.stock===0)throw Error('Приз закончился');if(u.coins<p.exchangeCost)throw Error('Недостаточно монет');u.coins-=p.exchangeCost;if(p.stock>0)p.stock--;const item=issueItem(p,'exchange');localSave();return {ok:true,coins:u.coins,item};}
+ if(path==='/api/referral/activate'&&method==='POST')throw Error('Реферальная система будет подключена позже.');
+ throw Error('Эта функция будет подключена на следующем этапе.');
+}
 function toast(s){const e=$('toast');e.textContent=s;e.classList.add('show');setTimeout(()=>e.classList.remove('show'),3200);}
 const safe=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function prizeCard(p,exchange=false){const out=p.stock===0?'Нет в наличии':p.stock===-1?'Без ограничений':`Остаток: ${p.stock}`;return `<article class="item"><span class="bigico">${safe(p.icon)}</span><b>${safe(p.name)}</b><small>${out}</small>${exchange&&p.exchangeCost>0?`<strong>${p.exchangeCost} 🪙</strong><button data-exchange="${safe(p.id)}" ${p.stock===0?'disabled':''}>Обменять</button>`:''}</article>`;}
@@ -58,5 +89,5 @@ function renderUsers(items){return items.map(u=>`<article class="user-card"><b>$
 $('spin').onclick=spin;
 document.querySelectorAll('.nav button').forEach(b=>b.onclick=async()=>{document.querySelectorAll('.nav button').forEach(x=>x.classList.toggle('active',x===b));document.querySelectorAll('[id^="view-"]').forEach(x=>x.classList.add('hidden'));$('view-'+b.dataset.tab).classList.remove('hidden');if(b.dataset.tab==='profile')await loadProfile();});
 document.addEventListener('click',async e=>{const ex=e.target.closest('[data-exchange]');if(ex){try{const d=await api('/api/exchange/'+ex.dataset.exchange,{method:'POST',body:'{}'});toast(`Обмен выполнен. Код выдачи: ${d.item.code}`);await refresh();}catch(x){toast(x.message);}}const task=e.target.closest('[data-task]');if(task){try{const d=await api('/api/tasks/'+task.dataset.task+'/claim',{method:'POST',body:'{}'});toast(`Задание выполнено: +${d.reward} монет`);await refresh();}catch(x){toast(x.message);}}const codeAction=e.target.closest('[data-code-status]');if(codeAction){try{await api(`/api/admin/codes/${encodeURIComponent(codeAction.dataset.user)}/${encodeURIComponent(codeAction.dataset.item)}`,{method:'PATCH',body:JSON.stringify({status:codeAction.dataset.codeStatus})});toast(codeAction.dataset.codeStatus==='Выдано'?'Код отмечен как выданный':'Код аннулирован');await loadAdmin();}catch(x){toast(x.message);}}const copy=e.target.closest('[data-copy-user-link]');if(copy){const card=copy.closest('.user-card'),input=card?.querySelector('input');if(input){input.select();try{await navigator.clipboard.writeText(input.value);toast('Ссылка скопирована');}catch{toast(input.value);}}}});
-async function init(){try{await refresh();const startParam=tg?.initDataUnsafe?.start_param;if(startParam&&/^\d+$/.test(startParam)){try{await api('/api/referral/activate',{method:'POST',body:JSON.stringify({referrerId:startParam})});await refresh();toast('Реферальный бонус начислен');}catch(e){if(!/закреплён|Некорректный/.test(e.message))toast(e.message);}}$('track').innerHTML=makeTrack();}catch(e){toast(e.message);}}
-init();
+async function init(){try{await refresh();$('track').innerHTML=makeTrack();}catch(e){toast(e.message);}}
+init().then(()=>toast('ТЕСТОВЫЙ РЕЖИМ: данные хранятся только в этом браузере'));
