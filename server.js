@@ -7,17 +7,34 @@ const app = express();
 app.use(express.json({limit:'32kb'}));
 app.use(express.static(path.join(__dirname,'public')));
 const PORT=Number(process.env.PORT||3000), BOT_TOKEN=process.env.BOT_TOKEN||'', ADMIN_TELEGRAM_ID=String(process.env.ADMIN_TELEGRAM_ID||process.env.ADMIN_ID||'');
-let DATA_FILE=process.env.DATA_FILE||(process.env.NODE_ENV==='production'?'/tmp/elite-force-roulette/database.json':path.join(__dirname,'database.json'));
-// Render Free has no persistent disk and /var/data may be unavailable.
-// If the configured directory cannot be created, fall back to writable ephemeral /tmp.
-try { fs.mkdirSync(path.dirname(DATA_FILE),{recursive:true}); }
-catch (err) {
-  if (process.env.NODE_ENV!=='production') throw err;
-  console.warn('Cannot access DATA_FILE path; using temporary storage:', DATA_FILE, err.code||err.message);
-  DATA_FILE='/tmp/elite-force-roulette/database.json';
-  fs.mkdirSync(path.dirname(DATA_FILE),{recursive:true});
+// Select storage only after verifying that the process can actually write to it.
+// Render Free has ephemeral storage; /tmp is used only as a temporary fallback.
+function canWriteToDirectory(filePath) {
+  const dir = path.dirname(filePath);
+  const probe = path.join(dir, `.ef-write-test-${process.pid}-${Date.now()}`);
+  try {
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(probe, 'ok', { flag: 'wx' });
+    fs.unlinkSync(probe);
+    return true;
+  } catch (err) {
+    try { if (fs.existsSync(probe)) fs.unlinkSync(probe); } catch {}
+    console.error('Storage path is not writable:', filePath, err.code || err.message);
+    return false;
+  }
 }
-console.log('Database file:',DATA_FILE);
+const requestedDataFile = process.env.DATA_FILE || (process.env.NODE_ENV === 'production'
+  ? '/tmp/elite-force-roulette/database.json'
+  : path.join(__dirname, 'database.json'));
+let DATA_FILE = requestedDataFile;
+if (!canWriteToDirectory(DATA_FILE)) {
+  DATA_FILE = '/tmp/elite-force-roulette/database.json';
+  if (!canWriteToDirectory(DATA_FILE)) {
+    throw new Error('No writable database directory found. Check DATA_FILE and Render filesystem permissions.');
+  }
+  console.warn('Using temporary fallback database path:', DATA_FILE);
+}
+console.log('DATABASE_PATH=' + DATA_FILE);
 const CHANNEL_ID=process.env.CHANNEL_ID||'', CHANNEL_URL=process.env.CHANNEL_URL||'';
 const defaultPrizes=[
 {id:'full6',name:'FULL 6',icon:'🦾',enabled:true,weight:5,stock:10,exchangeCost:1200},
@@ -30,8 +47,44 @@ const defaultPrizes=[
 {id:'coins',name:'100 монет',icon:'🪙',enabled:true,weight:25,stock:-1,exchangeCost:0}];
 const defaultTasks=[{id:'channel',title:'Подписаться на Telegram-канал',description:'Подпишитесь на канал и подтвердите подписку.',reward:100,type:'channel',channelId:CHANNEL_ID,channelUrl:CHANNEL_URL,enabled:true}];
 function freshDb(){return {users:{},prizes:defaultPrizes,tasks:defaultTasks,wins:[],settings:{dailyLimit:10,freeSpins:2,paidSpinCost:100,referrerReward:70,invitedReward:35,dailyGift:50,codeTtlHours:24,zeroBalanceInitialized:true}}}
-function loadDb(){try{fs.mkdirSync(path.dirname(DATA_FILE),{recursive:true});if(!fs.existsSync(DATA_FILE)){const d=freshDb();fs.writeFileSync(DATA_FILE,JSON.stringify(d,null,2));return d;}const old=JSON.parse(fs.readFileSync(DATA_FILE,'utf8'));const merged={...freshDb(),...old,users:old.users||{},prizes:Array.isArray(old.prizes)?old.prizes:defaultPrizes,tasks:Array.isArray(old.tasks)?old.tasks.map(t=>t.id==='channel'?{...t,channelId:t.channelId||CHANNEL_ID,channelUrl:t.channelUrl||CHANNEL_URL}:t):defaultTasks,settings:{...freshDb().settings,...old.settings}};return merged;}catch(e){console.error('DB read:',e.message);return freshDb()}}
-let db=loadDb();function saveDb(){fs.mkdirSync(path.dirname(DATA_FILE),{recursive:true});const tmp=DATA_FILE+'.tmp';fs.writeFileSync(tmp,JSON.stringify(db,null,2));fs.renameSync(tmp,DATA_FILE)}
+function loadDb() {
+  fs.mkdirSync(path.dirname(DATA_FILE), { recursive: true });
+  if (!fs.existsSync(DATA_FILE)) {
+    const initial = freshDb();
+    fs.writeFileSync(DATA_FILE, JSON.stringify(initial, null, 2), { flag: 'wx' });
+    return initial;
+  }
+  let old;
+  try {
+    old = JSON.parse(fs.readFileSync(DATA_FILE, 'utf8'));
+  } catch (e) {
+    // Never silently replace a damaged/unreadable database with an empty one.
+    throw new Error(`Cannot read/parse database at ${DATA_FILE}: ${e.message}`);
+  }
+  const base = freshDb();
+  return {
+    ...base,
+    ...old,
+    users: old.users && typeof old.users === 'object' ? old.users : {},
+    prizes: Array.isArray(old.prizes) ? old.prizes : defaultPrizes,
+    tasks: Array.isArray(old.tasks) ? old.tasks.map(t => t.id === 'channel'
+      ? { ...t, channelId: t.channelId || CHANNEL_ID, channelUrl: t.channelUrl || CHANNEL_URL }
+      : t) : defaultTasks,
+    settings: { ...base.settings, ...(old.settings || {}) }
+  };
+}
+let db = loadDb();
+function saveDb() {
+  const tmp = `${DATA_FILE}.${process.pid}.tmp`;
+  try {
+    fs.writeFileSync(tmp, JSON.stringify(db, null, 2), { encoding: 'utf8' });
+    fs.renameSync(tmp, DATA_FILE);
+  } catch (e) {
+    try { if (fs.existsSync(tmp)) fs.unlinkSync(tmp); } catch {}
+    console.error(`DATABASE_SAVE_FAILED path=${DATA_FILE}:`, e);
+    throw new Error(`Не удалось сохранить базу данных (${e.code || e.message}). Проверьте DATA_FILE и права записи.`);
+  }
+}
 const day=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Bishkek',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
 function validateInitData(raw){if(!BOT_TOKEN||!raw)return null;const p=new URLSearchParams(raw),hash=p.get('hash');if(!hash)return null;p.delete('hash');const check=[...p.entries()].sort(([a],[b])=>a.localeCompare(b)).map(([k,v])=>`${k}=${v}`).join('\n');const secret=crypto.createHmac('sha256','WebAppData').update(BOT_TOKEN).digest();const calc=crypto.createHmac('sha256',secret).update(check).digest('hex');const a=Buffer.from(calc,'hex'),b=Buffer.from(hash,'hex');if(a.length!==b.length||!crypto.timingSafeEqual(a,b))return null;const ts=Number(p.get('auth_date')||0);if(!ts||Date.now()/1000-ts>86400)return null;try{const u=JSON.parse(p.get('user')||'{}');return u.id?u:null}catch{return null}}
 function identity(req){const u=validateInitData(req.get('x-telegram-init-data')||'');if(u)return {id:String(u.id),firstName:u.first_name||'Игрок',username:u.username||''};if(!BOT_TOKEN&&process.env.NODE_ENV!=='production')return {id:String(req.get('x-demo-user')||'demo-10001'),firstName:'Тестовый игрок',username:'demo'};return null}
@@ -63,4 +116,9 @@ app.patch('/api/admin/settings',auth,(req,res)=>{if(!admin(req))return res.statu
 app.post('/api/admin/tasks',auth,(req,res)=>{if(!admin(req))return res.status(403).json({error:'Доступ запрещён'});const {title,description,reward,type,channelId,channelUrl}=req.body;if(!title||type!=='channel'||!channelId||!channelUrl)return res.status(400).json({error:'Укажите название, ссылку на канал и ID/@username канала'});const safeUrl=String(channelUrl).trim();if(!/^https:\/\/(t\.me|telegram\.me)\//i.test(safeUrl))return res.status(400).json({error:'Ссылка на канал должна начинаться с https://t.me/'});const t={id:crypto.randomUUID(),title:String(title).slice(0,100),description:String(description||''),reward:Math.max(0,Number(reward)||0),type:'channel',channelId:String(channelId).trim(),channelUrl:safeUrl,enabled:true};db.tasks.push(t);saveDb();res.json({task:t})});
 app.patch('/api/admin/tasks/:id',auth,(req,res)=>{if(!admin(req))return res.status(403).json({error:'Доступ запрещён'});const t=db.tasks.find(x=>x.id===req.params.id);if(!t)return res.status(404).json({error:'Задание не найдено'});for(const k of ['title','description','reward','enabled','channelId','channelUrl'])if(req.body[k]!==undefined)t[k]=req.body[k];saveDb();res.json({task:t})});
 app.get('*',(_,res)=>res.sendFile(path.join(__dirname,'public','index.html')));
+app.use((err, req, res, next) => {
+  console.error('REQUEST_FAILED', req.method, req.originalUrl, err);
+  if (res.headersSent) return next(err);
+  res.status(500).json({ error: 'Внутренняя ошибка сервера. Проверьте Render Logs.' });
+});
 app.listen(PORT,()=>console.log(`Elite Force Roulette listening on ${PORT}`));
